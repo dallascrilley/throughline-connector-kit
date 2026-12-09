@@ -6,9 +6,9 @@
 Sanitized extraction of the connector contract behind Throughline: one connector
 interface, a small sync engine, and a runnable synthetic CRM example.
 
-This is intentionally not the production repository. It contains no client data,
-credentials, vendor schemas, or private business logic. The point is to make the
-architecture behind the Throughline case study inspectable:
+This is not the production repository. It contains no client data,
+credentials, vendor schemas, or private business logic. It exists so the
+architecture behind the Throughline case study can be read and run:
 
 - connectors implement exactly four required methods
 - the engine owns sync order, incremental checkpoints, retry classification, and
@@ -50,8 +50,7 @@ implementations.
 ## Credentials And Checkpoints
 
 Credentials live on the connector instance. Checkpoints live on the engine,
-keyed by connector name and entity type. That is the isolation this kit
-actually has.
+keyed by connector name and entity type.
 
 `authenticate()` is the only contract method that talks to auth. It returns
 `AuthContext` with a principal and scopes. The public type does not carry
@@ -62,8 +61,8 @@ engine, the checkpoint map, or the destination key.
 
 A second org is a second connector instance, constructed with its own
 credentials and a distinct `name`. The engine does not take a tenant id.
-Mixing two orgs on one instance would be a construction mistake, not a merge
-the engine can perform.
+The engine has no way to merge two orgs, so putting both on one instance is a
+construction mistake.
 
 Checkpoints are engine-owned. `SyncEngine.checkpoints` is a
 `dict[tuple[str, str], datetime]` keyed `(connector.name, entity_type)`.
@@ -72,10 +71,11 @@ records use `NormalizedRecord.key`: `(source_system, entity_type, source_id)`.
 Two connectors with different names cannot advance each other's checkpoints
 or overwrite each other's rows.
 
-This is not a multi-tenant SaaS control plane. The example `SyncEngine` holds
+This kit is not a multi-tenant control plane. The example `SyncEngine` holds
 one connector and an in-memory destination. Production Throughline ran this
-shape for six vendor integrations at one company. The kit shows the boundary.
-It does not show a tenant registry, a credentials vault, or horizontal scale.
+shape for six vendor integrations at one company. The kit leaves out the
+tenant registry, credentials vault, and horizontal scaling a larger system
+would need.
 
 ## Why This Is Sanitized
 
