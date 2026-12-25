@@ -1,37 +1,6 @@
 # Throughline Connector Kit
 
-[![CI](https://github.com/dallascrilley/throughline-connector-kit/actions/workflows/ci.yml/badge.svg)](https://github.com/dallascrilley/throughline-connector-kit/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
-
-Sanitized extraction of the connector contract behind Throughline: one connector
-interface, a small sync engine, and a runnable synthetic CRM example.
-
-This is not the production repository. It contains no client data,
-credentials, vendor schemas, or private business logic. It exists so the
-architecture behind the Throughline case study can be read and run:
-
-- connectors implement exactly four required methods
-- the engine owns sync order, incremental checkpoints, retry classification, and
-  destination writes
-- examples use synthetic data only
-
-## Quick Start
-
-```bash
-uv sync
-uv run throughline-example
-uv run pytest
-```
-
-Expected example output:
-
-```text
-accounts: created=2 updated=0 failed=0 checkpoint=2026-01-03T09:30:00+00:00
-contacts: created=2 updated=0 failed=0 checkpoint=2026-01-03T10:00:00+00:00
-destination records=4
-```
-
-## The Four-Method Contract
+A small sync engine that treats every vendor API the same way. Each connector answers four questions, and the engine handles the rest.
 
 ```python
 class Connector(Protocol):
@@ -43,71 +12,45 @@ class Connector(Protocol):
     def transform_entity(self, entity_type: str, raw: RawEntity) -> NormalizedRecord: ...
 ```
 
-The connector knows the source schema and authentication. The engine knows
-sync semantics. That keeps destination-specific write logic out of connector
-implementations.
+It comes from Throughline, a private system I built to pull QuickBooks, Copper, Basecamp, PandaDoc, Acuity and Airtable into one client record. This repo keeps the design and leaves out the vendor code and all company data.
 
-## Credentials And Checkpoints
+## Why it's split this way
 
-Credentials live on the connector instance. Checkpoints live on the engine,
-keyed by connector name and entity type.
+The connector knows the vendor: how to log in, what to fetch, and how to map a record. The engine knows syncing: what order to run in, where the last run stopped, and what to do when a record fails. Adding a vendor means writing one connector. The engine doesn't change.
 
-`authenticate()` is the only contract method that talks to auth. It returns
-`AuthContext` with a principal and scopes. The public type does not carry
-tokens or API keys. Production connectors may hold OAuth clients internally;
-this extract records only the principal. `SyncEngine.sync()` calls
-`authenticate()` and does not keep the return value. Secrets never enter the
-engine, the checkpoint map, or the destination key.
+## Run it
 
-A second org is a second connector instance, constructed with its own
-credentials and a distinct `name`. The engine does not take a tenant id.
-The engine has no way to merge two orgs, so putting both on one instance is a
-construction mistake.
+You need Python and [uv](https://docs.astral.sh/uv/).
 
-Checkpoints are engine-owned. `SyncEngine.checkpoints` is a
-`dict[tuple[str, str], datetime]` keyed `(connector.name, entity_type)`.
-Incremental `fetch_entities` receives that timestamp as `since`. Destination
-records use `NormalizedRecord.key`: `(source_system, entity_type, source_id)`.
-Two connectors with different names cannot advance each other's checkpoints
-or overwrite each other's rows.
+```bash
+uv sync
+uv run throughline-example
+uv run pytest
+```
 
-This kit is not a multi-tenant control plane. The example `SyncEngine` holds
-one connector and an in-memory destination. Production Throughline ran this
-shape for six vendor integrations at one company. The kit leaves out the
-tenant registry, credentials vault, and horizontal scaling a larger system
-would need.
+The example syncs a made-up CRM:
 
-## Why This Is Sanitized
+```text
+accounts: created=2 updated=0 failed=0 checkpoint=2026-01-03T09:30:00+00:00
+contacts: created=2 updated=0 failed=0 checkpoint=2026-01-03T10:00:00+00:00
+destination records=4
+```
 
-The production Throughline system connected QuickBooks, Copper, Basecamp,
-PandaDoc, Airtable, PostgreSQL, and operational dashboards. This repo keeps only
-the reusable shape:
+## What happens when something fails
 
-- no real API clients
-- no real tables or customer records
-- no copied credentials or environment names
-- no production migrations
+- **One bad record.** `transform_entity` raises `PermanentSyncError`. The engine saves the record in `dead_letters` and keeps going. This matters because the checkpoint moves past that record, so the next sync won't fetch it again. After fixing the mapping, call `replay_dead_letters()`. A replay never overwrites a newer version.
+- **Anything else, such as a timeout.** The run stops and the checkpoint for that entity stays where it was, so the next run fetches the same records again. Writes are keyed by source, type and ID, so repeating them doesn't create duplicates.
 
-The synthetic connector demonstrates the same architecture with accounts and
-contacts generated in memory.
+Both cases are covered in [`tests/test_dead_letters.py`](tests/test_dead_letters.py). The engine is one short file: [`engine.py`](src/throughline_connector_kit/engine.py).
 
-## Relationship To The Case Study
+## How the private version differs
 
-The architecture write-up is here:
+- It retries timeouts, rate limits and server errors with a delay between tries. This kit doesn't retry.
+- It writes to Postgres and stores failed records in a table. This kit keeps everything in memory.
+- Its connectors must write three of the four methods. Sync order has a default, and there are optional overrides for things like table names.
 
-https://dallascrilley.com/writing/throughline-connectors
+## About the code
 
-The public case study is here:
+Built with AI coding agents, with my direction and review. There's more on the design in [this write-up](https://dallascrilley.com/writing/throughline-connectors).
 
-https://dallascrilley.com/work/throughline
-
-This repo is the inspectable code companion for the four-method connector
-contract described in those pages.
-
-## Contributing
-
-See [CONTRIBUTING.md](CONTRIBUTING.md). Security reports go through [SECURITY.md](SECURITY.md).
-
-## License
-
-MIT.
+MIT license.
