@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Iterable
 
@@ -65,9 +65,9 @@ class SyncEngine:
                 except PermanentSyncError as exc:
                     result.failed += 1
                     result.errors.append(str(exc))
-                    # The checkpoint moves past this record, so the next
-                    # incremental fetch will not return it. Keep it here.
-                    self.dead_letters.append(DeadLetter(self.connector.name, entity_type, raw, str(exc)))
+                    # Once a later record succeeds, the checkpoint moves past
+                    # this one and it is never fetched again. Keep it here.
+                    self._keep(DeadLetter(self.connector.name, entity_type, raw, str(exc)))
 
             if result.checkpoint is not None:
                 self.checkpoints[(self.connector.name, entity_type)] = result.checkpoint
@@ -77,17 +77,26 @@ class SyncEngine:
         return results
 
     def replay_dead_letters(self) -> int:
-        """Retry every dead letter. Return how many were written."""
-        pending, self.dead_letters = self.dead_letters, []
+        """Retry every dead letter. Return how many were written.
+
+        A letter leaves the list only once it has been dealt with, so an
+        unexpected error partway through loses nothing.
+        """
         written = 0
-        for letter in pending:
+        for letter in list(self.dead_letters):
             try:
                 record = self.connector.transform_entity(letter.entity_type, letter.raw)
             except PermanentSyncError as exc:
-                self.dead_letters.append(DeadLetter(letter.source_system, letter.entity_type, letter.raw, str(exc)))
+                self._keep(replace(letter, error=str(exc)))
                 continue
             current = self.destination.records.get(record.key)
             if current is None or current.updated_at <= record.updated_at:
                 self.destination.upsert(record)
                 written += 1
+            self.dead_letters.remove(letter)
         return written
+
+    def _keep(self, letter: DeadLetter) -> None:
+        """Store a dead letter, replacing an earlier one for the same record version."""
+        self.dead_letters = [old for old in self.dead_letters if replace(old, error=letter.error) != letter]
+        self.dead_letters.append(letter)

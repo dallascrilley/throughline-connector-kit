@@ -38,7 +38,7 @@ destination records=4
 
 ## What happens when something fails
 
-- **One bad record.** `transform_entity` raises `PermanentSyncError`. The engine saves the record in `dead_letters` and keeps going. This matters because the checkpoint moves past that record, so the next sync won't fetch it again. After fixing the mapping, call `replay_dead_letters()`. A replay never overwrites a newer version.
+- **One bad record.** `transform_entity` raises `PermanentSyncError`. The engine saves the record in `dead_letters` and keeps going. This matters because once a later record succeeds, the checkpoint moves past the bad one and the next sync won't fetch it again. After fixing the mapping, call `replay_dead_letters()`. A replay never overwrites a newer version, and an error partway through doesn't lose the records still waiting.
 - **Anything else, such as a timeout.** The run stops and the checkpoint for that entity stays where it was, so the next run fetches the same records again. Writes are keyed by source, type and ID, so repeating them doesn't create duplicates.
 
 Both cases are covered in [`tests/test_dead_letters.py`](tests/test_dead_letters.py). The engine is one short file: [`engine.py`](src/throughline_connector_kit/engine.py).
