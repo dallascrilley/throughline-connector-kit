@@ -84,3 +84,24 @@ def test_unexpected_error_stops_the_run_without_moving_the_checkpoint() -> None:
         engine.sync()
 
     assert engine.checkpoints == {}
+
+
+def test_unexpected_error_during_replay_keeps_every_letter() -> None:
+    connector = FlakyConnector(PermanentSyncError("unmapped stage"))
+    engine = SyncEngine(connector, InMemoryDestination())
+    engine.sync()
+    connector.error = TimeoutError("source timed out")
+
+    with pytest.raises(TimeoutError):
+        engine.replay_dead_letters()
+
+    assert [letter.raw["id"] for letter in engine.dead_letters] == ["bad"]
+
+
+def test_fetching_the_same_failure_again_keeps_one_letter() -> None:
+    engine = SyncEngine(FlakyConnector(PermanentSyncError("unmapped stage")), InMemoryDestination())
+
+    engine.sync()
+    engine.sync(incremental=False)
+
+    assert len(engine.dead_letters) == 1
